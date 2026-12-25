@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -125,3 +126,48 @@ def test_cosem_simulation() -> None:
     )
 
     sim.run()
+
+
+@pytest.mark.parametrize("fmt", ["n5", "precomputed"])
+def test_read_level_with_singleton_axis(
+    fmt: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A low pyramid level may have a spatial axis of size 1."""
+    from microsim.cosem import _tstore
+
+    monkeypatch.setattr(_tstore, "COSEM_CACHE", tmp_path)
+    data = np.arange(12, dtype="uint8").reshape(4, 3, 1)  # x, y, z
+    spec: dict = {"kvstore": {"driver": "file", "path": str(tmp_path / "img")}}
+    if fmt == "n5":
+        spec["driver"] = "n5"
+        spec["kvstore"]["path"] += "/s0"
+        schema = ts.Schema(dtype=ts.uint8, shape=data.shape)
+    else:
+        spec["driver"] = "neuroglancer_precomputed"
+        data = data[..., np.newaxis]  # precomputed adds a "channel" axis
+        schema = ts.Schema(dtype=ts.uint8, domain=ts.IndexDomain(shape=data.shape))
+    store = ts.open(spec, create=True, schema=schema).result()
+    store[...] = data
+
+    img = CosemImage(
+        name="img",
+        description="",
+        url="s3://janelia-cosem-datasets/img",
+        format=fmt,
+        grid_scale=[1, 1, 1],
+        grid_translation=[0, 0, 0],
+        grid_dims=["x", "y", "z"],
+        grid_units=["nm", "nm", "nm"],
+        sample_type="scalar",
+        content_type="em",
+        created_at="2024-01-01T00:00:00",
+        dataset_name="ds",
+        stage="prod",
+    )
+    img._scales = ["s0"]
+
+    result = img.read(level=-1)
+
+    assert result.domain.labels == ("y", "x", "z")
+    expected = data.reshape(4, 3, 1).transpose(1, 0, 2)
+    np.testing.assert_array_equal(result.read().result(), expected)
