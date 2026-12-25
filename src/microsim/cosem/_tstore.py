@@ -71,7 +71,11 @@ def read_tensorstore(
 
     # "squeeze" the data (haven't found a tensorstore-native way to do this)
     # usually this is because of a single "channels" dim in precomputed formats.
-    slices = tuple((slice(None) if s > 1 else 0) for s in data.shape)
+    # Spatial axes are kept even when they have size 1 (e.g. low pyramid levels).
+    n_grid = len(img.grid_dims)
+    slices = tuple(
+        0 if i >= n_grid and s == 1 else slice(None) for i, s in enumerate(data.shape)
+    )
     data = data[slices]
 
     # reverse the order of some dimensions
